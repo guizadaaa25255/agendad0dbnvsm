@@ -960,15 +960,38 @@ async function handleScheduleSubmit(e) {
 
     showToast('Story agendado com sucesso! Será publicado automaticamente.', 'success');
 
-    // Reseta o formulário
+    const submittedAccountId = Number(accountVal) || currentSelectedAccountId;
+
+    // Reseta o formulário mantendo a conta ativa selecionada!
     document.getElementById('storyForm').reset();
+    if (submittedAccountId) {
+      currentSelectedAccountId = submittedAccountId;
+      const accSel = document.getElementById('accountSelect');
+      if (accSel) accSel.value = String(submittedAccountId);
+      renderAccountsHeader();
+    }
     resetGridChoice();
     removeMedia();
     remove3DTitle();
     updateCharCount();
     initDatetimePicker();
 
-    // Recarrega stories
+    // Insere o novo story instantaneamente no painel (sem esperar round-trip)
+    if (data && data.id) {
+      const targetList = Array.isArray(storiesCacheByAccount[submittedAccountId])
+        ? storiesCacheByAccount[submittedAccountId].filter(s => s.id !== data.id)
+        : (allStories || []).filter(s => s.id !== data.id);
+      targetList.unshift(data);
+      targetList.sort((a, b) => new Date(b.scheduled_time) - new Date(a.scheduled_time));
+      storiesCacheByAccount[submittedAccountId] = targetList;
+      if (currentSelectedAccountId === submittedAccountId) {
+        allStories = targetList;
+        updateCounts();
+        renderStoriesFeed();
+      }
+    }
+
+    // Sincroniza em seguida com o servidor
     loadStories();
   } catch (err) {
     showToast(err.message, 'error');
