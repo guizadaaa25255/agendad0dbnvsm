@@ -930,7 +930,11 @@ async function handleScheduleSubmit(e) {
     return;
   }
 
-  const accountVal = document.getElementById('accountSelect').value;
+  const accSelectEl = document.getElementById('accountSelect');
+  if (currentSelectedAccountId && accSelectEl && String(accSelectEl.value) !== String(currentSelectedAccountId)) {
+    accSelectEl.value = String(currentSelectedAccountId);
+  }
+  const accountVal = (currentSelectedAccountId ? String(currentSelectedAccountId) : (accSelectEl ? accSelectEl.value : ''));
   if (!accountVal) {
     showToast('Conecte e selecione uma conta do Telegram.', 'error');
     return;
@@ -1057,7 +1061,10 @@ async function loadStories(isBackground = false) {
     const res = await fetch(url);
     if (!res.ok) return;
 
-    const fetched = await safeJson(res);
+    const rawFetched = await safeJson(res);
+    const fetched = Array.isArray(rawFetched)
+      ? (requestedAccountId ? rawFetched.filter(s => Number(s.account_id) === Number(requestedAccountId)) : rawFetched)
+      : [];
     if (requestedAccountId) {
       storiesCacheByAccount[requestedAccountId] = fetched;
     }
