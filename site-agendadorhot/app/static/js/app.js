@@ -190,6 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const newId = Number(e.target.value);
       if (newId) {
         currentSelectedAccountId = newId;
+        userEditedDatetime = false;
         renderAccountsHeader();
         loadStories();
       }
@@ -233,13 +234,50 @@ function initClock() {
   setInterval(updateClock, 1000);
 }
 
-function initDatetimePicker() {
+let userEditedDatetime = false;
+
+function parseFortalezaIso(isoStr) {
+  if (!isoStr) return null;
+  const clean = String(isoStr).trim().replace('Z', '').replace(' ', 'T');
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
+}
+
+function getNextStorySlotDate(storiesList) {
+  const nowF = getFortalezaDate();
+  const defaultSlot = new Date(nowF.getTime() + 5 * 60 * 1000);
+  const list = Array.isArray(storiesList) ? storiesList : (allStories || []);
+
+  let latestEnd = null;
+  for (const s of list) {
+    if (!s || (s.status !== 'SCHEDULED' && s.status !== 'PUBLISHING' && s.status !== 'PUBLISHED')) {
+      continue;
+    }
+    const startDt = parseFortalezaIso(s.scheduled_time);
+    if (!startDt || isNaN(startDt.getTime())) continue;
+
+    const periodSec = Number(s.period) || (Number(s.period_hours || 24) * 3600);
+    const endDt = new Date(startDt.getTime() + periodSec * 1000);
+    if (!latestEnd || endDt > latestEnd) {
+      latestEnd = endDt;
+    }
+  }
+
+  return (latestEnd && latestEnd > defaultSlot) ? latestEnd : defaultSlot;
+}
+
+function initDatetimePicker(storiesList = null) {
   const dtInput = document.getElementById('datetimeInput');
-  const d = getFortalezaDate();
+  if (!dtInput) return;
 
-  // Sugere 5 minutos à frente como padrão
-  d.setMinutes(d.getMinutes() + 5);
+  if (!dtInput._userEditBound) {
+    dtInput.addEventListener('input', () => { userEditedDatetime = true; });
+    dtInput.addEventListener('change', () => { userEditedDatetime = true; });
+    dtInput._userEditBound = true;
+  }
 
+  const d = getNextStorySlotDate(storiesList);
   const pad = n => String(n).padStart(2, '0');
   const currentFormatted = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
@@ -449,6 +487,8 @@ function switchActiveAccount(accId, event) {
   }
   updateCounts();
   renderStoriesFeed();
+  userEditedDatetime = false;
+  initDatetimePicker(allStories);
 
   const acc = savedAccountsList.find(a => a.id === accId);
   if (acc) {
@@ -974,7 +1014,6 @@ async function handleScheduleSubmit(e) {
     removeMedia();
     remove3DTitle();
     updateCharCount();
-    initDatetimePicker();
 
     // Insere o novo story instantaneamente no painel (sem esperar round-trip)
     if (data && data.id) {
@@ -990,6 +1029,10 @@ async function handleScheduleSubmit(e) {
         renderStoriesFeed();
       }
     }
+
+    // Atualiza o calendário automaticamente para logo após o término do último story (ex: +48h)
+    userEditedDatetime = false;
+    initDatetimePicker(allStories);
 
     // Sincroniza em seguida com o servidor
     loadStories();
@@ -1025,6 +1068,9 @@ async function loadStories(isBackground = false) {
     allStories = fetched;
     updateCounts();
     renderStoriesFeed();
+    if (!isBackground && !userEditedDatetime) {
+      initDatetimePicker(allStories);
+    }
   } catch (err) {
     if (!isBackground) {
       console.error('Erro ao carregar stories:', err);
