@@ -1,0 +1,18 @@
+services:
+  agendador-stories:
+    build: .
+    container_name: agendador-stories
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - TZ=America/Fortaleza
+      - TIMEZONE=America/Fortaleza
+      - HOST=0.0.0.0
+      - PORT=8000
+      - APP_ENV=production
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads

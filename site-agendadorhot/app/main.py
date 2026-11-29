@@ -20,48 +20,19 @@ from app.scheduler import scheduler, reload_pending_jobs
 from app.routes import auth, stories, logs, ai, fonts
 
 
-async def _render_keepalive_loop():
-    """Mantém o agendador e o painel bot-atendimento acordados no Render Free."""
-    import urllib.request
-    urls = [
-        "https://agendador-hot.onrender.com/api/health",
-        "https://bot-atendimento-kkh8.onrender.com/health",
-    ]
-
-    def _ping(u: str):
-        req = urllib.request.Request(u, headers={"User-Agent": "Scheduler-KeepAlive/1.0"})
-        with urllib.request.urlopen(req, timeout=15) as _:
-            pass
-
-    while True:
-        await asyncio.sleep(240)
-        for u in urls:
-            try:
-                await asyncio.to_thread(_ping, u)
-            except Exception:
-                pass
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Ciclo de vida da aplicação: inicializa banco, agenda tarefas e desliga com segurança."""
-    # 1. Cria as tabelas do banco de dados SQLite caso não existam
+    # 1. Cria as tabelas do banco de dados caso não existam
     init_db()
 
     # 2. Inicia o APScheduler
     scheduler.start()
 
-    # 3. Recarrega agendamentos pendentes do SQLite
+    # 3. Recarrega agendamentos pendentes do banco
     reload_pending_jobs()
 
-    keepalive_task = None
-    if os.getenv("RENDER") or os.getenv("RENDER_EXTERNAL_URL"):
-        keepalive_task = asyncio.create_task(_render_keepalive_loop())
-
     yield
-
-    if keepalive_task and not keepalive_task.done():
-        keepalive_task.cancel()
 
     # Encerramento gracioso do agendador
     if scheduler.running:
