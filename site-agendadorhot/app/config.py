@@ -10,8 +10,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(dotenv_path=BASE_DIR / ".env")
 
 # Credenciais MTProto do Telegram
-TELEGRAM_API_ID_RAW = os.getenv("TELEGRAM_API_ID", "38038737").strip()
-TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "825a5e23a53d5991ba488adfec3da147").strip()
+TELEGRAM_API_ID_RAW = (os.getenv("TELEGRAM_API_ID") or "").strip() or "38038737"
+TELEGRAM_API_HASH = (os.getenv("TELEGRAM_API_HASH") or "").strip() or "825a5e23a53d5991ba488adfec3da147"
 
 # As credenciais do .env são o PADRÃO (opcional). Cada conta pode usar o próprio
 # api_id/api_hash, informados na tela de conexão e guardados criptografados.
@@ -22,12 +22,8 @@ if TELEGRAM_API_ID_RAW:
     except ValueError:
         raise ValueError("TELEGRAM_API_ID deve ser um número inteiro válido no .env.")
 
-# Chave de criptografia Fernet para salvar a sessão do Telegram
-ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY", "2STLzwYdbeRLSJwTvBDa5S2sFJ7K_HMCxE6ptXGBlsU=").strip()
-if not ENCRYPTION_KEY:
-    # Gera uma chave temporária caso não esteja definida (mas avisa)
-    from cryptography.fernet import Fernet
-    ENCRYPTION_KEY = Fernet.generate_key().decode()
+# Chave de criptografia Fernet para salvar a sessão do Telegram (nunca gera chave aleatória se vier vazio no .env)
+ENCRYPTION_KEY = (os.getenv("ENCRYPTION_KEY") or "").strip() or "2STLzwYdbeRLSJwTvBDa5S2sFJ7K_HMCxE6ptXGBlsU="
 
 # Configurações do Banco de Dados (SQLite local ou PostgreSQL na nuvem)
 _raw_db_url = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'data' / 'scheduler.db'}").strip()
