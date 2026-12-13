@@ -25,6 +25,9 @@ if TELEGRAM_API_ID_RAW:
 # Chave de criptografia Fernet para salvar a sessão do Telegram (nunca gera chave aleatória se vier vazio no .env)
 ENCRYPTION_KEY = (os.getenv("ENCRYPTION_KEY") or "").strip() or "2STLzwYdbeRLSJwTvBDa5S2sFJ7K_HMCxE6ptXGBlsU="
 
+# Chave da API do Google Gemini (Visão + Legendas)
+GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
+
 # Configurações do Banco de Dados (SQLite local ou PostgreSQL na nuvem)
 _raw_db_url = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'data' / 'scheduler.db'}").strip()
 if _raw_db_url.startswith("postgres://"):

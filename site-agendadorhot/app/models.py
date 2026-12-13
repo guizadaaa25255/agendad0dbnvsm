@@ -68,6 +68,22 @@ class ScheduledStory(Base):
     logs = relationship("StoryLog", back_populates="story", cascade="all, delete-orphan", order_by="StoryLog.created_at.desc()")
 
 
+class AITrainingConfig(Base):
+    """
+    Armazena o treinamento personalizado da IA de visão/legendas e chave do Gemini.
+    """
+    __tablename__ = "ai_training_config"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gemini_api_key_encrypted = Column(Text, nullable=True)
+    persona_prompt = Column(Text, nullable=False, default="")
+    examples_text = Column(Text, nullable=False, default="")
+    forbidden_words = Column(Text, nullable=False, default="")
+    auto_3d_title = Column(Boolean, nullable=False, default=True)
+    preferred_3d_font = Column(String(64), nullable=False, default="auto")
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+
 class StoryLog(Base):
     """
     Registros e histórico de execuções / tentativas de publicação de cada story.

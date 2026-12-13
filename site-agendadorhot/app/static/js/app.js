@@ -272,8 +272,19 @@ function initDatetimePicker(storiesList = null) {
   if (!dtInput) return;
 
   if (!dtInput._userEditBound) {
-    dtInput.addEventListener('input', () => { userEditedDatetime = true; });
-    dtInput.addEventListener('change', () => { userEditedDatetime = true; });
+    dtInput.addEventListener('input', () => {
+      userEditedDatetime = true;
+      if (batchQueue.length > 0) recalculateBatchSchedule();
+    });
+    dtInput.addEventListener('change', () => {
+      userEditedDatetime = true;
+      if (batchQueue.length > 0) recalculateBatchSchedule();
+    });
+    document.querySelectorAll('input[name="period"]').forEach(r => {
+      r.addEventListener('change', () => {
+        if (batchQueue.length > 0) recalculateBatchSchedule();
+      });
+    });
     dtInput._userEditBound = true;
   }
 
@@ -319,17 +330,33 @@ function setupDragAndDrop() {
     const dt = e.dataTransfer;
     const files = dt.files;
     if (files && files.length > 0) {
-      document.getElementById('mediaInput').files = files;
-      processSelectedFile(files[0]);
+      handleIncomingFiles(files);
     }
   });
 }
 
 function handleFileSelect(e) {
-  const file = e.target.files[0];
-  if (file) {
-    processSelectedFile(file);
+  const files = e.target.files;
+  if (files && files.length > 0) {
+    handleIncomingFiles(files);
   }
+}
+
+function handleIncomingFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+
+  if (files.length === 1 && batchQueue.length === 0) {
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(files[0]);
+      document.getElementById('mediaInput').files = dt.files;
+    } catch (e) {}
+    processSelectedFile(files[0]);
+    return;
+  }
+
+  addFilesToBatchQueue(files);
 }
 
 function processSelectedFile(file) {
@@ -359,6 +386,9 @@ function processSelectedFile(file) {
 
   const audioGroup = document.getElementById('videoAudioGroup');
   const keepAudioRadio = document.getElementById('keepAudioRadio');
+
+  const btnSingleVision = document.getElementById('btnAiVisionSingle');
+  if (btnSingleVision) btnSingleVision.classList.remove('hidden');
 
   if (file.type.startsWith('image/')) {
     imgEl.src = fileUrl;
@@ -428,6 +458,8 @@ function removeMedia(e) {
   document.getElementById('imgPreview').classList.add('hidden');
   videoEl.classList.add('hidden');
   document.getElementById('mediaPreviewContainer').classList.add('hidden');
+  const btnSingleVision = document.getElementById('btnAiVisionSingle');
+  if (btnSingleVision) btnSingleVision.classList.add('hidden');
   document.getElementById('uploadPrompt').classList.remove('hidden');
   const audioGroup = document.getElementById('videoAudioGroup');
   if (audioGroup) audioGroup.classList.add('hidden');
@@ -1574,5 +1606,600 @@ async function apply3DFontToCaption() {
     showToast(`Título (${data.font_label}) ativado com sucesso!`, 'success');
   } catch (err) {
     showToast(err.message, 'error');
+  }
+}
+
+
+// ==========================================================================
+// Modo Lote Inteligente (Sem Limite de Fotos) + IA Vision + Treinamento
+// ==========================================================================
+let batchQueue = [];
+let batchRunning = false;
+let batchStopRequested = false;
+
+function formatDateTimeIsoLocal(d) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDateTimeDisplay(d) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} às ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function applyNightSkipAndJitter(baseDate, addJitter, skipNight, prevMinute = null) {
+  let d = new Date(baseDate.getTime());
+  if (addJitter) {
+    // Adiciona entre 60 min (1h) e 150 min (2h30) aleatórios
+    let jitterMin = 60 + Math.floor(Math.random() * 91);
+    d = new Date(d.getTime() + jitterMin * 60 * 1000);
+    if (prevMinute !== null && d.getMinutes() === prevMinute) {
+      d = new Date(d.getTime() + (3 + Math.floor(Math.random() * 14)) * 60 * 1000);
+    }
+  }
+  if (skipNight) {
+    const hm = d.getHours() * 60 + d.getMinutes();
+    // Madrugada entre 00:30 (30) e 07:59 (479) -> joga para 08:15 - 10:45 da mesma manhã
+    if (hm >= 30 && hm < 480) {
+      const targetHour = 8 + Math.floor(Math.random() * 3); // 8, 9 ou 10
+      const targetMin = 15 + Math.floor(Math.random() * 40);
+      d.setHours(targetHour, targetMin, 0, 0);
+    }
+  }
+  return d;
+}
+
+function recalculateBatchSchedule() {
+  if (batchQueue.length === 0) return;
+
+  const periodSec = Number(document.querySelector('input[name="period"]:checked')?.value || 172800);
+  const addJitter = document.getElementById('batchHumanizedCheck')?.checked !== false;
+  const skipNight = document.getElementById('batchSkipNightCheck')?.checked !== false;
+
+  const dtInput = document.getElementById('datetimeInput');
+  let anchorDate = dtInput && dtInput.value ? parseFortalezaIso(dtInput.value) : null;
+  const nowF = getFortalezaDate();
+  const minStart = new Date(nowF.getTime() + 5 * 60 * 1000);
+  if (!anchorDate || isNaN(anchorDate.getTime()) || anchorDate < minStart) {
+    anchorDate = getNextStorySlotDate(allStories);
+  }
+
+  // Se já existe story ativo/agendado e o usuário não editou manualmente a data, humaniza o primeiro slot também
+  const hasExistingChain = (allStories || []).some(s =>
+    s && (s.status === 'SCHEDULED' || s.status === 'PUBLISHING' || s.status === 'PUBLISHED')
+  );
+
+  let cursor = new Date(anchorDate.getTime());
+  if (hasExistingChain && !userEditedDatetime && addJitter) {
+    cursor = applyNightSkipAndJitter(cursor, true, skipNight, cursor.getMinutes());
+  } else if (skipNight) {
+    cursor = applyNightSkipAndJitter(cursor, false, true, null);
+  }
+
+  let prevMin = null;
+  for (let i = 0; i < batchQueue.length; i++) {
+    const item = batchQueue[i];
+    if (item.status === 'done') {
+      if (item.scheduledDate) {
+        cursor = new Date(item.scheduledDate.getTime());
+        prevMin = cursor.getMinutes();
+      }
+      continue;
+    }
+
+    if (i > 0) {
+      const nextBase = new Date(cursor.getTime() + periodSec * 1000);
+      cursor = applyNightSkipAndJitter(nextBase, addJitter, skipNight, prevMin);
+    }
+    item.scheduledDate = new Date(cursor.getTime());
+    item.scheduledIso = formatDateTimeIsoLocal(item.scheduledDate);
+    item.scheduledDisplay = formatDateTimeDisplay(item.scheduledDate);
+    prevMin = cursor.getMinutes();
+  }
+
+  renderBatchQueue();
+}
+
+function addFilesToBatchQueue(files) {
+  const maxBytes = 50 * 1024 * 1024;
+  const allowed = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'];
+  let added = 0;
+  let skipped = 0;
+
+  for (const file of files) {
+    const ext = (file.name || '').toLowerCase();
+    const okExt = ext.endsWith('.jpg') || ext.endsWith('.jpeg') || ext.endsWith('.png') || ext.endsWith('.webp') || ext.endsWith('.mp4') || ext.endsWith('.mov');
+    if (file.size > maxBytes || (!allowed.includes(file.type) && !okExt)) {
+      skipped++;
+      continue;
+    }
+    batchQueue.push({
+      uid: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      file: file,
+      name: file.name || 'midia',
+      isVideo: file.type.startsWith('video/') || ext.endsWith('.mp4') || ext.endsWith('.mov'),
+      status: 'pending', // pending | analyzing | scheduling | done | error
+      caption: '',
+      title3d: '',
+      title3dHtml: '',
+      detectedScene: '',
+      error: '',
+      scheduledDate: null,
+      scheduledIso: '',
+      scheduledDisplay: '',
+    });
+    added++;
+  }
+
+  if (skipped > 0) {
+    showToast(`${skipped} arquivo(s) ignorado(s) por formato inválido ou >50MB.`, 'info');
+  }
+  if (added === 0) return;
+
+  // Sai do modo single e ativa o Painel de Lote
+  removeMedia();
+  document.getElementById('batchQueuePanel').classList.remove('hidden');
+  const submitBtn = document.getElementById('btnSubmitStory');
+  if (submitBtn) submitBtn.classList.add('hidden');
+
+  recalculateBatchSchedule();
+  showToast(`${added} mídia(s) adicionada(s) à fila automática!`, 'success');
+}
+
+function clearBatchQueue() {
+  if (batchRunning) {
+    showToast('Pause o envio antes de limpar a fila.', 'info');
+    return;
+  }
+  batchQueue = [];
+  document.getElementById('mediaInput').value = '';
+  document.getElementById('batchQueuePanel').classList.add('hidden');
+  document.getElementById('batchProgressWrap').classList.add('hidden');
+  const submitBtn = document.getElementById('btnSubmitStory');
+  if (submitBtn) submitBtn.classList.remove('hidden');
+  renderBatchQueue();
+}
+
+function renderBatchQueue() {
+  const badge = document.getElementById('batchCountBadge');
+  const listEl = document.getElementById('batchQueueList');
+  const retryBtn = document.getElementById('btnRetryBatchErrors');
+  if (!badge || !listEl) return;
+
+  const doneCount = batchQueue.filter(i => i.status === 'done').length;
+  const errCount = batchQueue.filter(i => i.status === 'error').length;
+  badge.innerText = `${batchQueue.length} mídias (${doneCount} ok${errCount ? `, ${errCount} erro` : ''})`;
+
+  if (retryBtn) {
+    retryBtn.classList.toggle('hidden', errCount === 0 || batchRunning);
+  }
+
+  const statusMap = {
+    pending: '⏳ Na fila',
+    analyzing: '👁️ Lendo foto...',
+    scheduling: '📅 Agendando...',
+    done: '✅ Agendado',
+    error: '❌ Erro',
+  };
+
+  listEl.innerHTML = batchQueue.map((item, idx) => `
+    <div class="batch-item ${item.status}" id="batchItem_${item.uid}">
+      <div class="batch-item-top">
+        <span class="batch-item-name">${idx + 1}. ${escapeHtml(item.name)}</span>
+        <span class="batch-item-time">📅 ${escapeHtml(item.scheduledDisplay || '--')}</span>
+      </div>
+      <div class="batch-item-meta">
+        <span>${statusMap[item.status] || item.status}${item.detectedScene ? ` • ${escapeHtml(item.detectedScene)}` : ''}${item.title3d ? ` • 💖 ${escapeHtml(item.title3d)}` : ''}</span>
+        ${item.status !== 'done' && !batchRunning ? `<button type="button" class="btn btn-xs btn-ghost" onclick="removeBatchItem('${item.uid}')">✕</button>` : ''}
+      </div>
+      ${item.caption ? `<textarea class="batch-item-caption" rows="2" onchange="updateBatchItemCaption('${item.uid}', this.value)" ${item.status === 'done' ? 'readonly' : ''}>${escapeHtml(item.caption)}</textarea>` : ''}
+      ${item.error ? `<div style="color:#fca5a5; font-size:10.5px;">${escapeHtml(item.error)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+function removeBatchItem(uid) {
+  if (batchRunning) return;
+  batchQueue = batchQueue.filter(i => i.uid !== uid);
+  if (batchQueue.length === 0) {
+    clearBatchQueue();
+  } else {
+    recalculateBatchSchedule();
+  }
+}
+
+function updateBatchItemCaption(uid, val) {
+  const item = batchQueue.find(i => i.uid === uid);
+  if (item) item.caption = val;
+}
+
+async function compressMediaForAI(file, isVideo = false) {
+  if (!isVideo) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        try {
+          const maxDim = 512;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          canvas.toBlob(blob => {
+            URL.revokeObjectURL(url);
+            resolve(blob || file);
+          }, 'image/jpeg', 0.78);
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          resolve(file);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+  }
+
+  // Extrai 1 frame de vídeo para a IA enxergar o vídeo
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+    const url = URL.createObjectURL(file);
+    let settled = false;
+    const finish = (blob) => {
+      if (settled) return;
+      settled = true;
+      URL.revokeObjectURL(url);
+      resolve(blob);
+    };
+    const timer = setTimeout(() => finish(null), 2500);
+    video.onloadeddata = () => {
+      try { video.currentTime = Math.min(0.5, video.duration || 0.1); } catch (e) {}
+    };
+    video.onseeked = () => {
+      clearTimeout(timer);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 360;
+        canvas.height = Math.max(200, Math.round((video.videoHeight || 640) * 360 / (video.videoWidth || 360)));
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(blob => finish(blob), 'image/jpeg', 0.75);
+      } catch (e) {
+        finish(null);
+      }
+    };
+    video.onerror = () => { clearTimeout(timer); finish(null); };
+    video.src = url;
+  });
+}
+
+function stopBatchProcessing() {
+  batchStopRequested = true;
+  showToast('Pausando após concluir o item atual...', 'info');
+}
+
+function retryFailedBatchItems() {
+  batchQueue.forEach(item => {
+    if (item.status === 'error') {
+      item.status = 'pending';
+      item.error = '';
+    }
+  });
+  recalculateBatchSchedule();
+  startBatchProcessing();
+}
+
+async function startBatchProcessing() {
+  if (batchRunning) return;
+
+  const accSelectEl = document.getElementById('accountSelect');
+  const accountVal = currentSelectedAccountId ? String(currentSelectedAccountId) : (accSelectEl ? accSelectEl.value : '');
+  if (!accountVal) {
+    showToast('Conecte e selecione uma conta do Telegram.', 'error');
+    return;
+  }
+
+  const pendingItems = batchQueue.filter(i => i.status === 'pending' || i.status === 'error');
+  if (pendingItems.length === 0) {
+    showToast('Todos os itens da fila já foram agendados!', 'info');
+    return;
+  }
+
+  batchRunning = true;
+  batchStopRequested = false;
+
+  const btnStart = document.getElementById('btnStartBatch');
+  const btnStop = document.getElementById('btnStopBatch');
+  const btnRetry = document.getElementById('btnRetryBatchErrors');
+  const progWrap = document.getElementById('batchProgressWrap');
+  const progText = document.getElementById('batchProgressText');
+  const progPct = document.getElementById('batchProgressPercent');
+  const progFill = document.getElementById('batchProgressFill');
+
+  if (btnStart) btnStart.disabled = true;
+  if (btnStop) btnStop.classList.remove('hidden');
+  if (btnRetry) btnRetry.classList.add('hidden');
+  if (progWrap) progWrap.classList.remove('hidden');
+
+  const period = document.querySelector('input[name="period"]:checked')?.value || '172800';
+  const pinned = document.getElementById('pinnedInput').checked;
+  const privacy = document.getElementById('privacyInput').value;
+  const removeAudio = document.getElementById('removeAudioRadio')?.checked === true;
+  const useAiVision = document.getElementById('batchAiVisionCheck')?.checked !== false;
+
+  const recentCaptions = (allStories || [])
+    .slice(0, 12)
+    .map(s => (s.caption || '').split('
+').pop().trim())
+    .filter(Boolean);
+
+  const totalToProcess = batchQueue.filter(i => i.status !== 'done').length;
+  let processed = 0;
+  let successCount = 0;
+
+  for (const item of batchQueue) {
+    if (item.status === 'done') continue;
+    if (batchStopRequested) break;
+
+    item.error = '';
+    try {
+      // 1. Análise visual com Gemini Vision
+      if (useAiVision && !item.caption) {
+        item.status = 'analyzing';
+        renderBatchQueue();
+        if (progText) progText.innerText = `👁️ Lendo foto ${processed + 1} de ${totalToProcess}: ${item.name}`;
+
+        const thumbBlob = await compressMediaForAI(item.file, item.isVideo);
+        const aiForm = new FormData();
+        const uploadBlob = thumbBlob || new Blob([new Uint8Array([137,80,78,71])], { type: 'image/png' });
+        aiForm.append('file', uploadBlob, item.name.replace(/\.[^.]+$/, '') + '.jpg');
+        aiForm.append('scheduled_time', item.scheduledIso);
+        aiForm.append('recent_captions', JSON.stringify(recentCaptions.slice(-15)));
+        aiForm.append('filename_hint', item.name);
+
+        const aiRes = await fetch('/api/ai/analyze-media', { method: 'POST', body: aiForm });
+        if (aiRes.ok) {
+          const aiData = await safeJson(aiRes);
+          item.caption = aiData.caption || '';
+          item.title3d = aiData.title_3d || '';
+          item.title3dHtml = aiData.title_3d_html || '';
+          item.detectedScene = aiData.detected_scene || '';
+          if (item.caption) recentCaptions.push(item.caption);
+        }
+      }
+
+      // 2. Envio e Agendamento do Story
+      item.status = 'scheduling';
+      renderBatchQueue();
+      if (progText) progText.innerText = `📅 Agendando ${processed + 1} de ${totalToProcess}: ${item.scheduledDisplay}`;
+
+      let finalCaption = (item.caption || '').trim();
+      if (item.title3dHtml) {
+        finalCaption = finalCaption ? `${item.title3dHtml}
+${finalCaption}` : item.title3dHtml;
+      }
+
+      const formData = new FormData();
+      formData.append('account_id', accountVal);
+      formData.append('file', item.file);
+      formData.append('scheduled_time', item.scheduledIso);
+      formData.append('period', period);
+      formData.append('pinned', pinned ? 'true' : 'false');
+      formData.append('privacy', privacy);
+      formData.append('remove_audio', (item.isVideo && removeAudio) ? 'true' : 'false');
+      if (finalCaption) formData.append('caption', finalCaption);
+
+      let res = await fetch('/api/stories', { method: 'POST', body: formData });
+      if (res.status >= 500 && res.status <= 504) {
+        await new Promise(r => setTimeout(r, 1500));
+        res = await fetch('/api/stories', { method: 'POST', body: formData });
+      }
+      const data = await safeJson(res);
+      if (!res.ok) {
+        throw new Error(data.detail || `Erro HTTP ${res.status}`);
+      }
+
+      item.status = 'done';
+      successCount++;
+
+      // Atualiza painel da direita ao vivo
+      const accIdNum = Number(accountVal);
+      if (data && data.id) {
+        const list = Array.isArray(storiesCacheByAccount[accIdNum])
+          ? storiesCacheByAccount[accIdNum].filter(s => s.id !== data.id)
+          : (allStories || []).filter(s => s.id !== data.id);
+        list.unshift(data);
+        list.sort((a, b) => new Date(b.scheduled_time) - new Date(a.scheduled_time));
+        storiesCacheByAccount[accIdNum] = list;
+        if (currentSelectedAccountId === accIdNum) {
+          allStories = list;
+          updateCounts();
+          renderStoriesFeed();
+        }
+      }
+    } catch (err) {
+      item.status = 'error';
+      item.error = err.message || 'Falha ao agendar';
+    }
+
+    processed++;
+    const pct = Math.round((processed / Math.max(1, totalToProcess)) * 100);
+    if (progPct) progPct.innerText = `${pct}%`;
+    if (progFill) progFill.style.width = `${pct}%`;
+    renderBatchQueue();
+  }
+
+  batchRunning = false;
+  if (btnStart) btnStart.disabled = false;
+  if (btnStop) btnStop.classList.add('hidden');
+  renderBatchQueue();
+  loadStories();
+  initDatetimePicker(allStories);
+
+  if (batchStopRequested) {
+    showToast(`Fila pausada. ${successCount} story(s) agendado(s).`, 'info');
+  } else {
+    const errLeft = batchQueue.filter(i => i.status === 'error').length;
+    if (errLeft > 0) {
+      showToast(`${successCount} agendado(s), ${errLeft} com erro. Clique em "Retentar Erros".`, 'error');
+    } else {
+      showToast(`🎉 Tudo pronto! ${successCount} story(s) analisado(s) pela IA e agendado(s)!`, 'success');
+    }
+  }
+}
+
+async function analyzeSingleMediaWithAI() {
+  const fileInput = document.getElementById('mediaInput');
+  const file = fileInput?.files?.[0];
+  if (!file) {
+    showToast('Selecione uma foto ou vídeo primeiro.', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('btnAiVisionSingle');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = '👁️ Lendo...';
+  }
+
+  try {
+    const isVid = file.type.startsWith('video/');
+    const thumbBlob = await compressMediaForAI(file, isVid);
+    const formData = new FormData();
+    formData.append('file', thumbBlob || file, (file.name || 'foto').replace(/\.[^.]+$/, '') + '.jpg');
+    formData.append('scheduled_time', document.getElementById('datetimeInput').value || '');
+    formData.append('filename_hint', file.name || '');
+
+    const recent = (allStories || []).slice(0, 10).map(s => (s.caption || '').split('
+').pop().trim()).filter(Boolean);
+    formData.append('recent_captions', JSON.stringify(recent));
+
+    const res = await fetch('/api/ai/analyze-media', { method: 'POST', body: formData });
+    const data = await safeJson(res);
+    if (!res.ok) throw new Error(data.detail || 'Erro ao analisar mídia.');
+
+    const captionInput = document.getElementById('captionInput');
+    if (captionInput && data.caption) {
+      captionInput.value = data.caption;
+      updateCharCount();
+    }
+
+    if (data.title_3d && data.title_3d_html) {
+      current3DTitleData = {
+        html: data.title_3d_html,
+        preview: data.title_3d.split('').join(' '),
+        font: data.font_used || 'mfslots',
+        fontLabel: data.font_used || 'Letras 3D'
+      };
+      const card = document.getElementById('active3DTitleCard');
+      const badge = document.getElementById('active3DFontBadge');
+      const textEl = document.getElementById('active3DText');
+      if (card && badge && textEl) {
+        badge.innerText = `💖 ${data.font_used || '3D Pro'}`;
+        textEl.innerText = current3DTitleData.preview;
+        card.classList.remove('hidden');
+      }
+    }
+
+    showToast(`IA leu a foto (${data.detected_scene || 'ok'}) e criou a legenda!`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = '👁️ IA Ler Foto';
+    }
+  }
+}
+
+// ==========================================================================
+// Modal de Treinamento da IA
+// ==========================================================================
+async function openAiTrainingModal() {
+  document.getElementById('aiTrainingModal').classList.remove('hidden');
+  const badge = document.getElementById('aiTrainKeyBadge');
+  if (badge) badge.innerText = 'Carregando...';
+
+  try {
+    const res = await fetch('/api/ai/training');
+    const data = await safeJson(res);
+    if (res.ok) {
+      if (badge) {
+        badge.innerText = data.has_api_key ? '✅ Gemini Conectado' : '⚠️ Sem chave';
+      }
+      document.getElementById('aiTrainPersona').value = data.persona_prompt || '';
+      document.getElementById('aiTrainExamples').value = data.examples_text || '';
+      document.getElementById('aiTrainForbidden').value = data.forbidden_words || '';
+      document.getElementById('aiTrainAuto3D').checked = data.auto_3d_title !== false;
+      document.getElementById('aiTrainFont').value = data.preferred_3d_font || 'auto';
+      document.getElementById('aiTrainGeminiKey').value = '';
+    }
+  } catch (e) {
+    if (badge) badge.innerText = 'Erro ao carregar';
+  }
+}
+
+function closeAiTrainingModal() {
+  document.getElementById('aiTrainingModal').classList.add('hidden');
+}
+
+async function testGeminiKeyFromModal() {
+  const key = document.getElementById('aiTrainGeminiKey').value.trim();
+  const badge = document.getElementById('aiTrainKeyBadge');
+  if (badge) badge.innerText = '⏳ Testando...';
+  try {
+    const res = await fetch('/api/ai/test-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gemini_api_key: key || null })
+    });
+    const data = await safeJson(res);
+    if (data.ok) {
+      if (badge) badge.innerText = `✅ ${data.model}`;
+      showToast(data.detail || 'Chave Gemini funcionando!', 'success');
+    } else {
+      if (badge) badge.innerText = '❌ Inválida';
+      showToast(data.detail || 'Falha ao testar chave.', 'error');
+    }
+  } catch (e) {
+    if (badge) badge.innerText = '❌ Erro';
+  }
+}
+
+async function saveAiTraining() {
+  const btn = document.getElementById('btnSaveAiTraining');
+  if (btn) btn.disabled = true;
+  try {
+    const payload = {
+      gemini_api_key: document.getElementById('aiTrainGeminiKey').value.trim() || null,
+      persona_prompt: document.getElementById('aiTrainPersona').value,
+      examples_text: document.getElementById('aiTrainExamples').value,
+      forbidden_words: document.getElementById('aiTrainForbidden').value,
+      auto_3d_title: document.getElementById('aiTrainAuto3D').checked,
+      preferred_3d_font: document.getElementById('aiTrainFont').value,
+    };
+    const res = await fetch('/api/ai/training', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error('Falha ao salvar treinamento.');
+    showToast('Treinamento da IA salvo com sucesso!', 'success');
+    closeAiTrainingModal();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }

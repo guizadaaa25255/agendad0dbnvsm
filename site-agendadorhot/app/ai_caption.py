@@ -308,3 +308,320 @@ def generate_story_captions(
             results.append(f"{fallback} ✨")
 
     return results[:3]
+
+
+# ==========================================================================
+# IA de Visão (Google Gemini Free Tier) + Treinamento Personalizado
+# ==========================================================================
+import base64
+import json
+import time
+import requests
+from app.config import GEMINI_API_KEY
+from app.security import encrypt_session, decrypt_session
+
+GEMINI_VISION_MODELS = [
+    "gemini-flash-latest",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+]
+
+DEFAULT_PERSONA_PROMPT = """Você escreve legendas curtas e naturais para Stories do Telegram de uma criadora brasileira jovem e carismática.
+REGRAS DE OURO:
+- Observe atentamente a foto (roupa, espelho, quarto/cama, academia, praia/piscina, carro, balada/saída, maquiagem, cabelo, pose, iluminação) e crie uma legenda que combine EXATAMENTE com o que aparece na imagem.
+- Respeite o dia da semana e o período do dia informados (ex: se for tarde de terça, nunca diga "bom dia" nem "sextou").
+- Escreva como uma mulher real digitando no celular: frases curtas (1 a 2 linhas no máximo), espontâneas, usando gírias leves quando combinar ("rs", "kkk", "hj", "né", "mores", "bb").
+- Use de 1 a 3 emojis naturais (ex: ✨, 😘, 🙈, 🔥, 💋, 🤍, 💪, 🏖️).
+- NUNCA use hashtags (#).
+- NUNCA pareça texto de robô ou poesia exagerada (proibido: "radiante", "deslumbrante", "iluminando", "gratidão", "vibe positiva", "brilhando muito").
+- Nunca repita a mesma abertura ou frase de legendas recentes fornecidas."""
+
+DEFAULT_EXAMPLES_TEXT = """Tô me sentindo bonita hj KKK tbm acha? 😂💋
+Bom dia mores, já acordaram? 😘✨
+Treininho de hoje tá pago! Quem já foi? 💪🔥
+Bem tranquilinha em casa hj rs 😴🤍
+Sextou né, hoje é aonde? Kkkk 🍸✨
+Pronta pra sair, gostaram do look? 👗💋
+Dia de sol e piscina do jeito que eu amo 🏖️☀️
+Ótima quinta! Pv liberado pra conversar 🥰💌"""
+
+DEFAULT_FORBIDDEN_WORDS = "#publi, #modelo, radiante, deslumbrante, iluminando, gratidão, clique no link"
+
+SUGGESTED_3D_TITLES_BY_PERIOD = {
+    "manha": ["BOM DIA", "ACORDEI", "PV LIBERADO", "TÁ PAGO", "ONLINE"],
+    "tarde": ["BOA TARDE", "PV LIBERADO", "TÁ PAGO", "ONLINE"],
+    "noite": ["BOA NOITE", "PV LIBERADO", "ONLINE", "SEXTOU"],
+}
+
+
+def get_or_create_training_config(db):
+    """Obtém a configuração de treinamento da IA no banco ou cria com os padrões."""
+    from app.models import AITrainingConfig
+    cfg = db.query(AITrainingConfig).order_by(AITrainingConfig.id.asc()).first()
+    if not cfg:
+        cfg = AITrainingConfig(
+            persona_prompt=DEFAULT_PERSONA_PROMPT,
+            examples_text=DEFAULT_EXAMPLES_TEXT,
+            forbidden_words=DEFAULT_FORBIDDEN_WORDS,
+            auto_3d_title=True,
+            preferred_3d_font="auto",
+        )
+        db.add(cfg)
+        db.commit()
+        db.refresh(cfg)
+    return cfg
+
+
+def resolve_gemini_api_key(db=None) -> str:
+    """Resolve a chave do Gemini priorizando a salva criptografada no banco e depois o .env."""
+    if db is not None:
+        try:
+            cfg = get_or_create_training_config(db)
+            if cfg.gemini_api_key_encrypted:
+                dec = decrypt_session(cfg.gemini_api_key_encrypted).strip()
+                if dec:
+                    return dec
+        except Exception:
+            pass
+    return (GEMINI_API_KEY or os.getenv("GEMINI_API_KEY") or "").strip()
+
+
+def save_training_config(db, payload: dict):
+    """Atualiza o treinamento da IA e opcionalmente a chave do Gemini criptografada."""
+    cfg = get_or_create_training_config(db)
+    if "persona_prompt" in payload and payload["persona_prompt"] is not None:
+        cfg.persona_prompt = payload["persona_prompt"].strip()
+    if "examples_text" in payload and payload["examples_text"] is not None:
+        cfg.examples_text = payload["examples_text"].strip()
+    if "forbidden_words" in payload and payload["forbidden_words"] is not None:
+        cfg.forbidden_words = payload["forbidden_words"].strip()
+    if "auto_3d_title" in payload and payload["auto_3d_title"] is not None:
+        cfg.auto_3d_title = bool(payload["auto_3d_title"])
+    if "preferred_3d_font" in payload and payload["preferred_3d_font"]:
+        cfg.preferred_3d_font = payload["preferred_3d_font"].strip()
+    if "gemini_api_key" in payload and payload["gemini_api_key"] is not None:
+        new_key = payload["gemini_api_key"].strip()
+        if new_key:
+            cfg.gemini_api_key_encrypted = encrypt_session(new_key)
+    db.commit()
+    db.refresh(cfg)
+    return cfg
+
+
+def test_gemini_api_key(api_key: str) -> dict:
+    """Testa se a chave do Google Gemini está válida e respondendo."""
+    key = (api_key or "").strip()
+    if not key:
+        return {"ok": False, "model": None, "detail": "Nenhuma chave do Gemini configurada."}
+
+    last_err = "Falha desconhecida."
+    for model in GEMINI_VISION_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            r = requests.post(
+                url,
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json={"contents": [{"parts": [{"text": "Responda apenas OK"}]}]},
+                timeout=12,
+            )
+            if r.status_code == 200:
+                return {"ok": True, "model": model, "detail": f"Conectado com sucesso ({model})!"}
+            last_err = f"HTTP {r.status_code}: {r.text[:180]}"
+        except Exception as exc:
+            last_err = str(exc)
+
+    return {"ok": False, "model": None, "detail": last_err}
+
+
+def _sanitize_3d_title(raw_title: str, day_info: dict) -> str:
+    """Mantém apenas títulos curtos compatíveis com as letras 3D (A-Z e espaços)."""
+    if not raw_title:
+        return ""
+    cleaned = re.sub(r"[^A-Za-zÀ-ÿ\s]", "", str(raw_title)).strip().upper()
+    cleaned = " ".join(cleaned.split())
+    if not cleaned or len(cleaned) > 18:
+        return ""
+    return cleaned
+
+
+def _apply_forbidden_filter(text: str, forbidden_csv: str) -> str:
+    """Remove palavras proibidas configuradas pelo usuário sem quebrar a frase."""
+    out = text or ""
+    if not forbidden_csv:
+        return out.strip()
+    for raw_w in re.split(r"[,;\n]+", forbidden_csv):
+        w = raw_w.strip()
+        if len(w) >= 2:
+            out = re.sub(re.escape(w), "", out, flags=re.IGNORECASE)
+    return " ".join(out.split()).strip()
+
+
+def _extract_json_from_gemini(raw_text: str) -> dict:
+    """Extrai objeto JSON da resposta do Gemini mesmo se vier com markdown fences."""
+    txt = (raw_text or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    try:
+        return json.loads(txt)
+    except Exception:
+        m = re.search(r"\{.*\}", txt, re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
+
+def analyze_media_and_generate_caption(
+    image_bytes: Optional[bytes],
+    mime_type: str = "image/jpeg",
+    scheduled_time_str: Optional[str] = None,
+    recent_captions: Optional[List[str]] = None,
+    persona_prompt: Optional[str] = None,
+    examples_text: Optional[str] = None,
+    forbidden_words: Optional[str] = None,
+    auto_3d_title: bool = True,
+    api_key: Optional[str] = None,
+    filename_hint: Optional[str] = None,
+) -> dict:
+    """
+    Analisa a imagem com Google Gemini Vision usando o treinamento do usuário
+    e retorna legenda natural + título 3D + cena detectada.
+    Faz rotação automática entre modelos gratuitos e fallback seguro caso offline.
+    """
+    day_info = get_current_day_info(scheduled_time_str)
+    recent_list = [c.strip() for c in (recent_captions or []) if c and c.strip()][-15:]
+
+    persona = (persona_prompt or DEFAULT_PERSONA_PROMPT).strip()
+    examples = (examples_text or DEFAULT_EXAMPLES_TEXT).strip()
+    forbidden = (forbidden_words or DEFAULT_FORBIDDEN_WORDS).strip()
+    key = (api_key or "").strip()
+
+    periodo_label = {"manha": "Manhã (05h-12h)", "tarde": "Tarde (12h-18h)", "noite": "Noite (18h-05h)"}.get(
+        day_info["periodo"], day_info["periodo_nome"]
+    )
+    day_label = f"{day_info['nome_completo']} ({day_info['giria']})"
+    hour_str = day_info["now"].strftime("%H:%M")
+
+    if key and image_bytes:
+        recent_block = (
+            "\nLEGENDAS JÁ USADAS RECENTEMENTE (PROIBIDO REPETIR IDEIA OU COMEÇO IGUAL):\n- "
+            + "\n- ".join(recent_list)
+            if recent_list
+            else ""
+        )
+        title_instruction = (
+            f'Sugira um "title_3d" curto (1 ou 2 palavras MAIÚSCULAS sem acento ou com acento simples, ex: "{day_info["saudacao_alta"]}", "PV LIBERADO", "TÁ PAGO", "ONLINE", "{day_info["giria"].upper()}") apenas se combinar bem (ou "" se for melhor sem título).'
+            if auto_3d_title
+            else 'Retorne "title_3d": "".'
+        )
+
+        prompt_text = f"""{persona}
+
+EXEMPLOS REAIS DO ESTILO DESEJADO:
+{examples}
+
+PALAVRAS/TERMOS PROIBIDOS (NUNCA USE):
+{forbidden}
+{recent_block}
+
+CONTEXTO EXATO DA PUBLICAÇÃO:
+- Dia da semana: {day_label}
+- Horário agendado: {hour_str} — Período: {periodo_label}
+- Saudação adequada ao horário: {day_info['saudacao']}
+
+TAREFA:
+1. Analise visualmente a imagem enviada (selfie, espelho, roupa, cenário, expressão, academia, praia, cama, carro, saída, etc.).
+2. Escreva UMA legenda única, natural e envolvente que combine perfeitamente com a foto + dia/horário.
+3. {title_instruction}
+
+Responda EXCLUSIVAMENTE em JSON válido com exatamente estas 3 chaves:
+{{
+  "caption": "texto da legenda aqui",
+  "title_3d": "TITULO CURTO OU VAZIO",
+  "detected_scene": "resumo curto da foto em 3 a 5 palavras"
+}}"""
+
+        img_b64 = base64.b64encode(image_bytes).decode("ascii")
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"inline_data": {"mime_type": mime_type or "image/jpeg", "data": img_b64}},
+                    {"text": prompt_text},
+                ]
+            }],
+            "generationConfig": {
+                "temperature": 0.9,
+                "maxOutputTokens": 250,
+                "responseMimeType": "application/json",
+            },
+        }
+
+        for idx, model in enumerate(GEMINI_VISION_MODELS):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            try:
+                resp = requests.post(
+                    url,
+                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                    json=payload,
+                    timeout=25,
+                )
+                if resp.status_code == 429:
+                    # Rate limit do tier gratuito: pequena pausa e tenta próximo modelo
+                    time.sleep(1.0 + idx * 0.5)
+                    continue
+                if resp.status_code != 200:
+                    continue
+
+                body = resp.json()
+                candidates = body.get("candidates") or []
+                if not candidates:
+                    continue
+                parts = candidates[0].get("content", {}).get("parts", [])
+                raw_out = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                parsed = _extract_json_from_gemini(raw_out)
+
+                caption_txt = _apply_forbidden_filter(parsed.get("caption", ""), forbidden)
+                # Remove hashtags residuais
+                caption_txt = re.sub(r"#\w+", "", caption_txt).strip()
+                if caption_txt:
+                    title_3d = _sanitize_3d_title(parsed.get("title_3d", ""), day_info) if auto_3d_title else ""
+                    scene = str(parsed.get("detected_scene") or "Análise visual IA").strip()[:60]
+                    return {
+                        "caption": caption_txt,
+                        "title_3d": title_3d,
+                        "detected_scene": scene,
+                        "provider": f"gemini:{model}",
+                    }
+            except Exception:
+                continue
+
+    # Fallback local inteligente (nunca trava o lote caso a internet/cota oscile)
+    hint = (filename_hint or "").lower()
+    tone = "selfie_beleza"
+    if any(w in hint for w in ["acad", "gym", "trein", "fit"]):
+        tone = "academia"
+    elif any(w in hint for w in ["praia", "sol", "mar", "pisc", "bikini", "biquini"]):
+        tone = "praia_piscina"
+    elif any(w in hint for w in ["casa", "cama", "quarto", "pijama"]):
+        tone = "relax_casa"
+    elif any(w in hint for w in ["noite", "festa", "bar", "look", "balada"]):
+        tone = "sair_rolê"
+
+    options = generate_story_captions(
+        topic="",
+        tone=tone,
+        use_emojis=True,
+        use_hashtags=False,
+        include_cta=True,
+        scheduled_time=scheduled_time_str,
+    )
+    chosen = next((o for o in options if o not in recent_list), options[0])
+    chosen = _apply_forbidden_filter(chosen, forbidden)
+    default_title = day_info["saudacao_alta"] if auto_3d_title else ""
+    return {
+        "caption": chosen,
+        "title_3d": default_title,
+        "detected_scene": "Fallback inteligente por horário",
+        "provider": "local-fallback",
+    }

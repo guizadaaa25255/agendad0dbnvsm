@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/style.css?v=3">
+  <link rel="stylesheet" href="/static/css/style.css?v=4">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>✈️</text></svg>">
 </head>
 <body class="dark-theme">
@@ -96,7 +96,7 @@
           <div class="form-group">
             <label class="form-label">Mídia do Story (Foto ou Vídeo) *</label>
             <div id="dropZone" class="drop-zone" onclick="document.getElementById('mediaInput').click()">
-              <input type="file" id="mediaInput" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display:none" onchange="handleFileSelect(event)">
+              <input type="file" id="mediaInput" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" multiple style="display:none" onchange="handleFileSelect(event)">
               <div id="uploadPrompt" class="upload-prompt">
                 <div class="upload-icon-circle">
                   <svg viewBox="0 0 24 24" width="32" height="32" stroke="currentColor" fill="none" stroke-width="2">
@@ -105,11 +105,11 @@
                     <line x1="12" y1="3" x2="12" y2="15"></line>
                   </svg>
                 </div>
-                <p class="drop-main-text">Arraste uma foto ou vídeo aqui</p>
-                <p class="drop-sub-text">Ou clique para navegar nos seus arquivos (JPG, PNG, WEBP, MP4 - máx 50MB)</p>
+                <p class="drop-main-text">Arraste 1 ou várias fotos/vídeos aqui</p>
+                <p class="drop-sub-text">Sem limite de quantidade — jogue 10, 30 ou 100+ arquivos de uma vez! (JPG, PNG, WEBP, MP4 - máx 50MB cada)</p>
               </div>
 
-              <!-- Media Preview Container -->
+              <!-- Media Preview Container (Single) -->
               <div id="mediaPreviewContainer" class="media-preview-container hidden">
                 <img id="imgPreview" class="preview-media hidden" alt="Prévia">
                 <video id="videoPreview" class="preview-media hidden" controls></video>
@@ -119,6 +119,59 @@
                 </label>
                 <button type="button" class="btn-remove-media" onclick="removeMedia(event)" title="Remover mídia">✕</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Painel Modo Lote Inteligente (aparece automaticamente com 2+ mídias) -->
+          <div id="batchQueuePanel" class="batch-queue-panel hidden">
+            <div class="batch-queue-header">
+              <div class="batch-queue-title">
+                <span>📦 Modo Lote Automático</span>
+                <span id="batchCountBadge" class="badge-accent">0 mídias</span>
+              </div>
+              <div class="batch-queue-header-actions">
+                <button type="button" class="btn btn-xs btn-ghost" onclick="document.getElementById('mediaInput').click()">+ Adicionar</button>
+                <button type="button" class="btn btn-xs btn-danger-ghost" id="btnClearBatch" onclick="clearBatchQueue()">Limpar</button>
+              </div>
+            </div>
+
+            <div class="batch-options-box">
+              <label class="batch-option-check">
+                <input type="checkbox" id="batchHumanizedCheck" checked onchange="recalculateBatchSchedule()">
+                <span>🎲 Horário humanizado (+1h a +2h30 aleatório, nunca repetido)</span>
+              </label>
+              <label class="batch-option-check">
+                <input type="checkbox" id="batchSkipNightCheck" checked onchange="recalculateBatchSchedule()">
+                <span>🌙 Pular madrugada (00:30–08:00 vai para manhã 08:15–10:45)</span>
+              </label>
+              <label class="batch-option-check">
+                <input type="checkbox" id="batchAiVisionCheck" checked>
+                <span>👁️ IA enxergar cada foto + criar legenda & Título 3D no meu estilo</span>
+              </label>
+            </div>
+
+            <div id="batchProgressWrap" class="batch-progress-wrap hidden">
+              <div class="batch-progress-top">
+                <span id="batchProgressText">Preparando...</span>
+                <span id="batchProgressPercent">0%</span>
+              </div>
+              <div class="batch-progress-bar">
+                <div id="batchProgressFill" class="batch-progress-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <div id="batchQueueList" class="batch-queue-list"></div>
+
+            <div class="batch-actions-row">
+              <button type="button" id="btnStartBatch" class="btn btn-primary btn-block" onclick="startBatchProcessing()">
+                <span id="btnStartBatchText">🚀 Analisar com IA e Agendar Tudo</span>
+              </button>
+              <button type="button" id="btnStopBatch" class="btn btn-danger-ghost hidden" onclick="stopBatchProcessing()">
+                ⏹️ Pausar
+              </button>
+              <button type="button" id="btnRetryBatchErrors" class="btn btn-warning-ghost hidden" onclick="retryFailedBatchItems()">
+                🔄 Retentar Erros
+              </button>
             </div>
           </div>
 
@@ -151,12 +204,18 @@
           <div class="form-group">
             <div class="label-with-meta">
               <label class="form-label" for="captionInput">Legenda do Story</label>
-              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
                 <button type="button" class="btn-custom-fonts" onclick="open3DFontsModal()" title="Adicionar título com letras 3D estilo Telegram Pro">
                   💖 Letras 3D Pro
                 </button>
+                <button type="button" id="btnAiVisionSingle" class="btn-ai-vision hidden" onclick="analyzeSingleMediaWithAI()" title="Fazer a IA olhar esta foto e escrever a legenda + título 3D">
+                  👁️ IA Ler Foto
+                </button>
                 <button type="button" class="btn-ai-spark" onclick="openAiCaptionModal()" title="Gerar legenda automática com IA">
                   ✨ Criar com IA
+                </button>
+                <button type="button" class="btn-ai-train" onclick="openAiTrainingModal()" title="Treinar o estilo da IA e configurar chave Gemini">
+                  🧠 Treinar IA
                 </button>
                 <span id="captionCount" class="char-count">0 / 2048</span>
               </div>
@@ -505,7 +564,7 @@
 <!-- Toast Notification Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/js/app.js?v=15"></script>
+  <script src="/static/js/app.js?v=16"></script>
 
   <!-- Modal: Letras 3D Estilo Telegram Pro -->
   <div id="customFontsModal" class="modal-overlay hidden">
@@ -676,6 +735,80 @@
         <button type="button" class="btn btn-secondary" onclick="close3DFontsModal()">Cancelar</button>
         <button type="button" class="btn btn-primary" onclick="apply3DFontToCaption()" style="font-weight: 700; padding: 0.65rem 1.4rem;">
           ✅ Aplicar Letras 3D no Story
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Treinamento Personalizado da IA + Chave Gemini -->
+  <div id="aiTrainingModal" class="modal-overlay hidden">
+    <div class="modal-card modal-lg fonts-modal-card">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <span style="font-size: 1.4rem;">🧠</span>
+          <div>
+            <h3 class="modal-title">Treinar IA de Visão & Legendas</h3>
+            <p class="modal-subtitle">Ensine exatamente como você quer que a IA interprete suas fotos e escreva as legendas</p>
+          </div>
+        </div>
+        <button class="btn-close" onclick="closeAiTrainingModal()">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 0.4rem;">
+            <label class="form-label" for="aiTrainGeminiKey" style="margin:0;">Chave Google Gemini (Grátis)</label>
+            <span id="aiTrainKeyBadge" class="badge-accent">Verificando...</span>
+          </div>
+          <div style="display:flex; gap: 0.5rem;">
+            <input type="password" id="aiTrainGeminiKey" class="form-control" placeholder="Cole uma nova chave aqui apenas se quiser trocar (já configurada)" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="testGeminiKeyFromModal()">🧪 Testar</button>
+          </div>
+          <small class="helper-text">Deixe em branco para manter a chave atual salva no servidor.</small>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="aiTrainPersona">Regras & Personalidade da IA (Como ela deve escrever)</label>
+          <textarea id="aiTrainPersona" class="form-control" rows="5" placeholder="Descreva o jeito de falar, tamanho da frase, gírias..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="aiTrainExamples">Exemplos Reais de Legendas que Você Ama (1 por linha)</label>
+          <textarea id="aiTrainExamples" class="form-control" rows="5" placeholder="Cole aqui suas legendas favoritas para a IA copiar seu estilo..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="aiTrainForbidden">Palavras / Termos Proibidos (separados por vírgula)</label>
+          <input type="text" id="aiTrainForbidden" class="form-control" placeholder="Ex: #publi, radiante, deslumbrante">
+        </div>
+
+        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; align-items: end;">
+          <label class="batch-option-check" style="margin:0;">
+            <input type="checkbox" id="aiTrainAuto3D" checked>
+            <span>💖 Gerar Título 3D Pro automático</span>
+          </label>
+          <div>
+            <label class="form-label" for="aiTrainFont">Estilo de Letras 3D Preferido</label>
+            <select id="aiTrainFont" class="form-control">
+              <option value="auto">🎲 Variar automaticamente entre os packs</option>
+              <option value="mfslots">🍓 Mf Pink / Red 3D</option>
+              <option value="goxtosastyle">🌸 Goxtosa Style</option>
+              <option value="pinkcandyy">🍭 Pink Candy</option>
+              <option value="docelaranja">🍊 Doce Laranja</option>
+              <option value="isapurpleblue">💜 Purple / Blue 3D</option>
+              <option value="Mellowfont">🔥 Mellow Sunset</option>
+              <option value="Pink_Wink">✨ Pink Wink Glitter</option>
+              <option value="isapinkblue">🌸 Isa Pink / Blue</option>
+              <option value="mfslots2">💜 Mf Purple 3D</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="fonts-modal-footer">
+        <button type="button" class="btn btn-ghost" onclick="closeAiTrainingModal()">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="btnSaveAiTraining" onclick="saveAiTraining()">
+          💾 Salvar Treinamento da IA
         </button>
       </div>
     </div>
