@@ -89,3 +89,16 @@ def test_ai_analyze_media_endpoint(monkeypatch):
     assert body["title_3d"] == "BOA TARDE"
     assert "<tg-emoji" in body["title_3d_html"]
     assert body["detected_scene"] == "selfie no espelho"
+
+
+def test_frontend_app_js_has_valid_syntax():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js não instalado neste ambiente")
+    js_path = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "app.js"
+    res = subprocess.run([node_bin, "--check", str(js_path)], capture_output=True, text=True)
+    assert res.returncode == 0, f"Erro de sintaxe em app.js:\n{res.stderr}"

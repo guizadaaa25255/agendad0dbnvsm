@@ -1940,8 +1940,7 @@ async function startBatchProcessing() {
 
   const recentCaptions = (allStories || [])
     .slice(0, 12)
-    .map(s => (s.caption || '').split('
-').pop().trim())
+    .map(s => (s.caption || '').split('\n').pop().trim())
     .filter(Boolean);
 
   const totalToProcess = batchQueue.filter(i => i.status !== 'done').length;
@@ -1986,8 +1985,7 @@ async function startBatchProcessing() {
 
       let finalCaption = (item.caption || '').trim();
       if (item.title3dHtml) {
-        finalCaption = finalCaption ? `${item.title3dHtml}
-${finalCaption}` : item.title3dHtml;
+        finalCaption = finalCaption ? `${item.title3dHtml}\n${finalCaption}` : item.title3dHtml;
       }
 
       const formData = new FormData();
@@ -2081,8 +2079,7 @@ async function analyzeSingleMediaWithAI() {
     formData.append('scheduled_time', document.getElementById('datetimeInput').value || '');
     formData.append('filename_hint', file.name || '');
 
-    const recent = (allStories || []).slice(0, 10).map(s => (s.caption || '').split('
-').pop().trim()).filter(Boolean);
+    const recent = (allStories || []).slice(0, 10).map(s => (s.caption || '').split('\n').pop().trim()).filter(Boolean);
     formData.append('recent_captions', JSON.stringify(recent));
 
     const res = await fetch('/api/ai/analyze-media', { method: 'POST', body: formData });
