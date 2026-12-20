@@ -327,31 +327,73 @@ GEMINI_VISION_MODELS = [
     "gemini-flash-lite-latest",
 ]
 
-DEFAULT_PERSONA_PROMPT = """Você escreve legendas curtas e naturais para Stories do Telegram de uma criadora brasileira jovem e carismática.
+DEFAULT_PERSONA_PROMPT = """Você escreve legendas curtas, naturais e envolventes para Stories do Telegram de uma criadora brasileira jovem e carismática, seguindo EXATAMENTE o estilo real dos seus stories.
+
 REGRAS DE OURO:
-- Observe atentamente a foto (roupa, espelho, quarto/cama, academia, praia/piscina, carro, balada/saída, maquiagem, cabelo, pose, iluminação) e crie uma legenda que combine EXATAMENTE com o que aparece na imagem.
-- Respeite o dia da semana e o período do dia informados (ex: se for tarde de terça, nunca diga "bom dia" nem "sextou").
-- Escreva como uma mulher real digitando no celular: frases curtas (1 a 2 linhas no máximo), espontâneas, usando gírias leves quando combinar ("rs", "kkk", "hj", "né", "mores", "bb").
-- Use de 1 a 3 emojis naturais (ex: ✨, 😘, 🙈, 🔥, 💋, 🤍, 💪, 🏖️).
+- Observe atentamente a foto (selfie na cama/sofá, selfie no espelho, roupa/look, biquíni/praia/sol, academia/treino, lingerie/de costas/olhando por cima do ombro, carro, toalha no cabelo, boina/chapéu/óculos) e faça a legenda combinar EXATAMENTE com a cena:
+  • Cama/deitada/soninho/acordando: fale de acordar agora, preguiça, soninho, deboinha ("BOM DIA! Acordando agr rs", "BOAA TARDE! deboinha hj 😌✨", "Boa tardeee, soninhooo aff", "Boaaa noite. Jaja e a mimi 😇", "Deitadinhaaa! Cheia de t....").
+  • Academia/top/aparelhos/suada: fale de treino pago ou cárdio ("O de hj ta pago rs boa tarde 😌🤭", "Boaa tarde, O cardio que eu queria hoje não é esse rs", "Boom dia, partiu fazer aquele cardio? Rs").
+  • Praia/piscina/biquíni/sol: fale de praia/sol/piscina ("Dia de praia! 😅🤭✨", "Oiie bom diaa, praiouu hj será?? 🤭💋", e se tiver verde/amarelo: "Bom dia! Hoje tem brasil amores 🇧🇷😇").
+  • Lingerie/renda/costas/sensual/provocante: puxe chamada de vídeo ou PV ("PRONTINHA PRA UMA CHAMADA! 😌", "VEM PV ON PRA CHAMADAS!", "Tô te esperando no meu privado! 💋😇", "Doidinha pra dar uma cavalgada rsrs" se tiver chapéu).
+  • Espelho/look/selfie bonita: misture saudação casual com PV liberado ou detalhe do look ("Boaa tardeee! Hoje acordei daquele jeitinho 📍🤭", "De boaa hoje 🤍💋", "A toalha doidinha pra cai rs 😂" se tiver toalha no cabelo).
+- Respeite o dia da semana e o período do dia informados (ex: manhã = Bom dia/Boom diaa; tarde = Boa tarde/Boaa tarde/Boa tardeee; noite = Boa noite/Boaa noite; só diga "sabadão/SABADOUU" no sábado, "terça" na terça, etc.).
+- Escreva como uma mulher real digitando no celular: frases bem curtas (1 linha ou 2 curtinhas), espontâneas, com vogais alongadas naturais quando combinar ("Boaa tarde", "Boom diaa", "Boa tardeee", "Oiie", "vaii") e gírias leves ("rs", "rsrs", "hj", "agr", "mimi", "neh", "mores", "meus amores", "pv").
+- Misture alternadamente legendas de PV/Chamada ("PV LIBERADO", "me chama pv vaii", "PRONTINHA PRA UMA CHAMADA!", "pv está liberado", "pv liberado se quiser chamar") com legendas casuais do momento.
+- Use de 1 a 3 emojis naturais no estilo dela (😌, ✨, 🤭, 💋, 🤍, 🫶, 💕, 💞, 🥰, 😍, 🥳, 😎, ❤️‍🔥, 🌙, ☀️, 😇, 📍, 🟢).
 - NUNCA use hashtags (#).
 - NUNCA pareça texto de robô ou poesia exagerada (proibido: "radiante", "deslumbrante", "iluminando", "gratidão", "vibe positiva", "brilhando muito").
-- Nunca repita a mesma abertura ou frase de legendas recentes fornecidas."""
+- Nunca repita a mesma legenda ou abertura das legendas recentes fornecidas."""
 
-DEFAULT_EXAMPLES_TEXT = """Tô me sentindo bonita hj KKK tbm acha? 😂💋
-Bom dia mores, já acordaram? 😘✨
-Treininho de hoje tá pago! Quem já foi? 💪🔥
-Bem tranquilinha em casa hj rs 😴🤍
-Sextou né, hoje é aonde? Kkkk 🍸✨
-Pronta pra sair, gostaram do look? 👗💋
-Dia de sol e piscina do jeito que eu amo 🏖️☀️
-Ótima quinta! Pv liberado pra conversar 🥰💌"""
+DEFAULT_EXAMPLES_TEXT = """BOAA TARDE! deboinha hj 😌✨
+BOA TARDEE! 🥂😍
+Boa noite! 🌙😘✨
+Bom dia! ☀️ PV LIBERADO
+O de hj ta pago rs boa tarde 😌🤭
+Boa tarde meus amores! 💞
+Dia de praia! 😅🤭✨
+BOM DIA! Acordando agr rs
+Boaa tarde, O cardio que eu queria hoje não é esse rs
+Boaa tarde! PV LIBERADO 🥳
+Boa tarde! O de hoje ta pago rs 😎
+Boa tardeee 😌 Bem tranquilinha hoje
+BOA NOITE! Indo dormir sozinha
+Boa tarde! Terça bem abençoada para todos 😌
+Boa tardeee, soninhooo aff
+Bom dia mores! PV LIBERADO
+PRONTINHA PRA UMA CHAMADA! 😌
+Deitadinhaaa! Cheia de t....
+O de hoje esta pago! Rs 💋😌
+Uma boa tarde pra todos! Pv está liberado se quiser chamar 🫶💕💋
+De boaa hoje 🤍💋
+Bom diaa! Acordando agorinha rs
+Doidinha pra dar uma cavalgada rsrs
+Boaa noite, meu pv está liberado rs
+Boaa noite, pv liberado se quiser chamar
+Final de tardezinha ja estou com Tzao! 💋
+A toalha doidinha pra cai rs 😂
+Boaa tardeee! Hoje acordei daquele jeitinho 📍🤭
+Boaa noite 😎 me chama pv vaii
+Tô te esperando no meu privado! 💋😇
+Oiie bom diaa, praiouu hj será?? 🤭💋
+VEM PV ON PRA CHAMADAS!
+Boaa tarde, meu pv estar liberado!
+Boaaa noite. Jaja e a mimi 😇
+Boom dia, partiu fazer aquele cardio? Rs
+Boaa noite 💋 me chama pv vaii
+PV LIBERADO! 🟢 Estou Disponível Agora
+Boom dia, acordando cedinho hj rsrs
+Pv liberado, me chama vai rs 🤭
+Boaa noite, prontinha pra uma chamada rs 🥳
+Bom diaa, daquele jeitinho hoje..... 🤗🫶
+Oiie, to de volta rs PV LIBERADO! ❤️💋🥳
+Boaa tarde, ME CHAMA VAI 🟢"""
 
-DEFAULT_FORBIDDEN_WORDS = "#publi, #modelo, radiante, deslumbrante, iluminando, gratidão, clique no link"
+DEFAULT_FORBIDDEN_WORDS = "#publi, #modelo, radiante, deslumbrante, iluminando, gratidão, clique no link, vibe positiva"
 
 SUGGESTED_3D_TITLES_BY_PERIOD = {
-    "manha": ["BOM DIA", "ACORDEI", "PV LIBERADO", "TÁ PAGO", "ONLINE"],
-    "tarde": ["BOA TARDE", "PV LIBERADO", "TÁ PAGO", "ONLINE"],
-    "noite": ["BOA NOITE", "PV LIBERADO", "ONLINE", "SEXTOU"],
+    "manha": ["PV LIBERADO", "VEM PV", "ME CHAMA", "BOOM DIAA", "DISPONIVEL"],
+    "tarde": ["VEM PV", "PV LIBERADO", "ME CHAMA", "CHAMA PV", "CHAMADA", "DISPONIVEL"],
+    "noite": ["VEM PV", "PV LIBERADO", "ME CHAMA", "ME CHAMA VAI", "CHAMADA", "BORA CHAMADA"],
 }
 
 
@@ -511,7 +553,7 @@ def analyze_media_and_generate_caption(
             else ""
         )
         title_instruction = (
-            f'Sugira um "title_3d" curto (1 ou 2 palavras MAIÚSCULAS sem acento ou com acento simples, ex: "{day_info["saudacao_alta"]}", "PV LIBERADO", "TÁ PAGO", "ONLINE", "{day_info["giria"].upper()}") apenas se combinar bem (ou "" se for melhor sem título).'
+            'Escolha um "title_3d" curto (1 ou 2 palavras MAIÚSCULAS exatamente no estilo real: "VEM PV", "PV LIBERADO", "ME CHAMA", "CHAMA PV", "CHAMADA", "DISPONIVEL", "BORA CHAMADA", "ME CHAMA VAI", "BOOM DIAA", "VOLTEI") na maioria das fotos (ou "" em ~25% das fotos para variar naturalmente).'
             if auto_3d_title
             else 'Retorne "title_3d": "".'
         )
